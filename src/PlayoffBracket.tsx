@@ -11,6 +11,7 @@ export type PlayoffRound = {
   id: string;
   title: string;
   matches: PlayoffMatch[];
+  extraMatches?: PlayoffMatch[];
 };
 
 type LayoutMatch = PlayoffMatch & {
@@ -114,6 +115,28 @@ function createRoundLayoutFromTargets(
         roundTitle: round.title,
       },
     ];
+  });
+}
+
+function createExtraRoundLayout(
+  round: PlayoffRound,
+  roundMatches: LayoutMatch[],
+  x: number,
+) {
+  const anchorMatch = roundMatches[roundMatches.length - 1];
+
+  if (!anchorMatch) return [];
+
+  return (round.extraMatches ?? []).map((match, index): LayoutMatch => {
+    const y = anchorMatch.y + (index + 1) * (MATCH_HEIGHT + BASE_GAP);
+
+    return {
+      ...match,
+      x,
+      y,
+      centerY: y + MATCH_HEIGHT / 2,
+      roundTitle: round.title,
+    };
   });
 }
 
@@ -261,7 +284,18 @@ function calculateSlidingLayout(
   }
 
   const matches = renderedRoundIndexes.flatMap(
-    (roundIndex) => matchesByRoundIndex.get(roundIndex) ?? [],
+    (roundIndex) => {
+      const roundMatches = matchesByRoundIndex.get(roundIndex) ?? [];
+
+      return [
+        ...roundMatches,
+        ...createExtraRoundLayout(
+          rounds[roundIndex],
+          roundMatches,
+          getRoundX(roundIndex),
+        ),
+      ];
+    },
   );
   const roundTitles: LayoutRoundTitle[] = renderedRoundIndexes.map(
     (roundIndex) => ({
@@ -287,7 +321,18 @@ function calculateSlidingLayout(
   });
   const heightMatches = renderedRoundIndexes
     .filter((roundIndex) => roundIndex >= activeRoundIndex)
-    .flatMap((roundIndex) => matchesByRoundIndex.get(roundIndex) ?? []);
+    .flatMap((roundIndex) => {
+      const roundMatches = matchesByRoundIndex.get(roundIndex) ?? [];
+
+      return [
+        ...roundMatches,
+        ...createExtraRoundLayout(
+          rounds[roundIndex],
+          roundMatches,
+          getRoundX(roundIndex),
+        ),
+      ];
+    });
   const contentHeight =
     Math.max(
       ...heightMatches.map((match) => match.y + MATCH_HEIGHT + TOP_PADDING),

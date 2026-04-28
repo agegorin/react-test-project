@@ -24,7 +24,17 @@ const demoRounds: PlayoffRound[] = [
   createRound(1, "1/8 final", 8),
   createRound(2, "Quarter-final", 4),
   createRound(3, "Semi-final", 2),
-  createRound(4, "Final", 1),
+  {
+    ...createRound(4, "Final", 1),
+    extraMatches: [
+      {
+        id: "r4-third-place",
+        roundIndex: 4,
+        matchIndex: 1,
+        title: "Third place match",
+      },
+    ],
+  },
 ];
 
 export function Playoff() {
