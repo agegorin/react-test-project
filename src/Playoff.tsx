@@ -56,7 +56,7 @@ export function Playoff() {
 
   return (
     <div className="min-h-screen bg-neutral-100 p-4 text-neutral-950">
-      <div className="mx-auto max-w-[420px]">
+      <div className="mx-auto max-w-[620px]">
         <div className="mb-4">
           <h1 className="text-xl font-semibold underline">
             Playoff bracket mobile demo

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 export type PlayoffMatch = {
   id: string;
@@ -35,29 +35,78 @@ type LayoutRoundTitle = {
   x: number;
 };
 
-const MATCH_WIDTH = 148;
-const MATCH_HEIGHT = 72;
-const COLUMN_GAP = 35;
-const COLUMN_STRIDE = MATCH_WIDTH + COLUMN_GAP;
-const BASE_GAP = 16;
-const SIDE_PADDING = 16;
-const TOP_PADDING = 16;
-const SWIPE_THRESHOLD = 48;
-const LINE_WIDTH = 2;
-const OFFSCREEN_PAIR_CENTER_GAP = 18;
-const NEXT_ROUND_PEEK_WIDTH = 10;
-const CONTENT_WIDTH =
-  SIDE_PADDING + MATCH_WIDTH * 2 + COLUMN_GAP * 2 + NEXT_ROUND_PEEK_WIDTH;
+type PlayoffBracketOptions = {
+  matchHeight: number;
+  columnGap: number;
+  baseGap: number;
+  sidePadding: number;
+  topPadding: number;
+  swipeThreshold: number;
+  lineWidth: number;
+  offscreenPairCenterGap: number;
+  nextRoundPeekWidth: number;
+};
 
-function createCompactRoundLayout(round: PlayoffRound, x: number) {
+type PlayoffBracketMetrics = PlayoffBracketOptions & {
+  contentWidth: number;
+  matchWidth: number;
+  columnStride: number;
+};
+
+const DEFAULT_MATCH_WIDTH = 148;
+const DEFAULT_OPTIONS: PlayoffBracketOptions = {
+  matchHeight: 72,
+  columnGap: 35,
+  baseGap: 16,
+  sidePadding: 16,
+  topPadding: 16,
+  swipeThreshold: 48,
+  lineWidth: 2,
+  offscreenPairCenterGap: 18,
+  nextRoundPeekWidth: 10,
+};
+const DEFAULT_CONTENT_WIDTH =
+  DEFAULT_OPTIONS.sidePadding +
+  DEFAULT_MATCH_WIDTH * 2 +
+  DEFAULT_OPTIONS.columnGap * 2 +
+  DEFAULT_OPTIONS.nextRoundPeekWidth;
+
+function resolveMetrics(
+  options: PlayoffBracketOptions,
+  containerWidth: number,
+): PlayoffBracketMetrics {
+  const contentWidth = containerWidth || DEFAULT_CONTENT_WIDTH;
+  const matchWidth = Math.max(
+    1,
+    (contentWidth -
+      options.sidePadding -
+      options.columnGap * 2 -
+      options.nextRoundPeekWidth) /
+      2,
+  );
+
+  return {
+    ...options,
+    contentWidth,
+    matchWidth,
+    columnStride: matchWidth + options.columnGap,
+  };
+}
+
+function createCompactRoundLayout(
+  round: PlayoffRound,
+  x: number,
+  metrics: PlayoffBracketMetrics,
+) {
   return round.matches.map((match, index): LayoutMatch => {
-    const y = TOP_PADDING + index * (MATCH_HEIGHT + BASE_GAP);
+    const y =
+      metrics.topPadding + index * (metrics.matchHeight + metrics.baseGap);
 
     return {
       ...match,
       x,
       y,
-      centerY: y + MATCH_HEIGHT / 2,
+      centerY: y + metrics.matchHeight / 2,
       roundTitle: round.title,
     };
   });
@@ -67,6 +116,7 @@ function createRoundLayoutFromSources(
   round: PlayoffRound,
   sourceMatches: LayoutMatch[],
   x: number,
+  metrics: PlayoffBracketMetrics,
 ) {
   return round.matches.flatMap((match): LayoutMatch[] => {
     const sourceA = sourceMatches[match.matchIndex * 2];
@@ -75,7 +125,7 @@ function createRoundLayoutFromSources(
     if (!sourceA || !sourceB) return [];
 
     const centerY = (sourceA.centerY + sourceB.centerY) / 2;
-    const y = centerY - MATCH_HEIGHT / 2;
+    const y = centerY - metrics.matchHeight / 2;
 
     return [
       {
@@ -93,6 +143,7 @@ function createRoundLayoutFromTargets(
   round: PlayoffRound,
   targetMatches: LayoutMatch[],
   x: number,
+  metrics: PlayoffBracketMetrics,
 ) {
   return round.matches.flatMap((match): LayoutMatch[] => {
     const targetMatch = targetMatches[Math.floor(match.matchIndex / 2)];
@@ -101,10 +152,10 @@ function createRoundLayoutFromTargets(
 
     const pairOffset =
       match.matchIndex % 2 === 0
-        ? -OFFSCREEN_PAIR_CENTER_GAP / 2
-        : OFFSCREEN_PAIR_CENTER_GAP / 2;
+        ? -metrics.offscreenPairCenterGap / 2
+        : metrics.offscreenPairCenterGap / 2;
     const centerY = targetMatch.centerY + pairOffset;
-    const y = centerY - MATCH_HEIGHT / 2;
+    const y = centerY - metrics.matchHeight / 2;
 
     return [
       {
@@ -122,19 +173,21 @@ function createExtraRoundLayout(
   round: PlayoffRound,
   roundMatches: LayoutMatch[],
   x: number,
+  metrics: PlayoffBracketMetrics,
 ) {
   const anchorMatch = roundMatches[roundMatches.length - 1];
 
   if (!anchorMatch) return [];
 
   return (round.extraMatches ?? []).map((match, index): LayoutMatch => {
-    const y = anchorMatch.y + (index + 1) * (MATCH_HEIGHT + BASE_GAP);
+    const y =
+      anchorMatch.y + (index + 1) * (metrics.matchHeight + metrics.baseGap);
 
     return {
       ...match,
       x,
       y,
-      centerY: y + MATCH_HEIGHT / 2,
+      centerY: y + metrics.matchHeight / 2,
       roundTitle: round.title,
     };
   });
@@ -145,6 +198,7 @@ function createHorizontalSegment(
   x1: number,
   x2: number,
   centerY: number,
+  metrics: PlayoffBracketMetrics,
 ): ConnectionSegment {
   const x = Math.min(x1, x2);
   const width = Math.abs(x2 - x1);
@@ -152,9 +206,9 @@ function createHorizontalSegment(
   return {
     id,
     x,
-    y: centerY - LINE_WIDTH / 2,
+    y: centerY - metrics.lineWidth / 2,
     width,
-    height: LINE_WIDTH,
+    height: metrics.lineWidth,
   };
 }
 
@@ -163,15 +217,16 @@ function createVerticalSegment(
   x: number,
   y1: number,
   y2: number,
+  metrics: PlayoffBracketMetrics,
 ): ConnectionSegment {
   const y = Math.min(y1, y2);
   const height = Math.abs(y2 - y1);
 
   return {
     id,
-    x: x - LINE_WIDTH / 2,
+    x: x - metrics.lineWidth / 2,
     y,
-    width: LINE_WIDTH,
+    width: metrics.lineWidth,
     height,
   };
 }
@@ -181,6 +236,7 @@ function createMergeSegments(
   targetMatches: LayoutMatch[],
   getEndX: (targetMatch: LayoutMatch) => number,
   getMiddleX: (startX: number, endX: number) => number,
+  metrics: PlayoffBracketMetrics,
 ) {
   return targetMatches.flatMap((targetMatch): ConnectionSegment[] => {
     const sourceA = sourceMatches[targetMatch.matchIndex * 2];
@@ -188,7 +244,7 @@ function createMergeSegments(
 
     if (!sourceA || !sourceB) return [];
 
-    const startX = sourceA.x + MATCH_WIDTH;
+    const startX = sourceA.x + metrics.matchWidth;
     const endX = getEndX(targetMatch);
     const middleX = getMiddleX(startX, endX);
 
@@ -197,10 +253,28 @@ function createMergeSegments(
     const y3 = targetMatch.centerY;
 
     return [
-      createHorizontalSegment(`${targetMatch.id}-source-a`, startX, middleX, y1),
-      createHorizontalSegment(`${targetMatch.id}-source-b`, startX, middleX, y2),
-      createVerticalSegment(`${targetMatch.id}-join`, middleX, y1, y2),
-      createHorizontalSegment(`${targetMatch.id}-target`, middleX, endX, y3),
+      createHorizontalSegment(
+        `${targetMatch.id}-source-a`,
+        startX,
+        middleX,
+        y1,
+        metrics,
+      ),
+      createHorizontalSegment(
+        `${targetMatch.id}-source-b`,
+        startX,
+        middleX,
+        y2,
+        metrics,
+      ),
+      createVerticalSegment(`${targetMatch.id}-join`, middleX, y1, y2, metrics),
+      createHorizontalSegment(
+        `${targetMatch.id}-target`,
+        middleX,
+        endX,
+        y3,
+        metrics,
+      ),
     ];
   });
 }
@@ -208,6 +282,7 @@ function createMergeSegments(
 function calculateSlidingLayout(
   rounds: PlayoffRound[],
   activeRoundIndex: number,
+  metrics: PlayoffBracketMetrics,
 ) {
   const leftRound = rounds[activeRoundIndex];
   const rightRound = rounds[activeRoundIndex + 1];
@@ -220,7 +295,9 @@ function calculateSlidingLayout(
       roundTitles: [],
       connectionSegments: [],
       contentHeight: 0,
-      contentWidth: CONTENT_WIDTH,
+      contentWidth: metrics.contentWidth,
+      matchWidth: metrics.matchWidth,
+      matchHeight: metrics.matchHeight,
     };
   }
 
@@ -234,15 +311,17 @@ function calculateSlidingLayout(
     (_, index) => firstRenderedRoundIndex + index,
   );
   const matchesByRoundIndex = new Map<number, LayoutMatch[]>();
-  const contentWidth = CONTENT_WIDTH;
   const getRoundX = (roundIndex: number) =>
-    SIDE_PADDING + (roundIndex - activeRoundIndex) * COLUMN_STRIDE;
+    metrics.sidePadding +
+    (roundIndex - activeRoundIndex) * metrics.columnStride;
   const getRoundTitleX = (roundIndex: number) =>
-    roundIndex === activeRoundIndex + 2 ? contentWidth : getRoundX(roundIndex);
+    roundIndex === activeRoundIndex + 2
+      ? metrics.contentWidth
+      : getRoundX(roundIndex);
 
   matchesByRoundIndex.set(
     activeRoundIndex,
-    createCompactRoundLayout(leftRound, getRoundX(activeRoundIndex)),
+    createCompactRoundLayout(leftRound, getRoundX(activeRoundIndex), metrics),
   );
 
   for (
@@ -260,7 +339,12 @@ function calculateSlidingLayout(
 
     matchesByRoundIndex.set(
       roundIndex,
-      createRoundLayoutFromSources(round, sourceMatches, getRoundX(roundIndex)),
+      createRoundLayoutFromSources(
+        round,
+        sourceMatches,
+        getRoundX(roundIndex),
+        metrics,
+      ),
     );
   }
 
@@ -279,7 +363,12 @@ function calculateSlidingLayout(
 
     matchesByRoundIndex.set(
       roundIndex,
-      createRoundLayoutFromTargets(round, targetMatches, getRoundX(roundIndex)),
+      createRoundLayoutFromTargets(
+        round,
+        targetMatches,
+        getRoundX(roundIndex),
+        metrics,
+      ),
     );
   }
 
@@ -293,6 +382,7 @@ function calculateSlidingLayout(
           rounds[roundIndex],
           roundMatches,
           getRoundX(roundIndex),
+          metrics,
         ),
       ];
     },
@@ -317,6 +407,7 @@ function calculateSlidingLayout(
       (startX, endX) => {
         return (startX + endX) / 2;
       },
+      metrics,
     );
   });
   const heightMatches = renderedRoundIndexes
@@ -330,12 +421,15 @@ function calculateSlidingLayout(
           rounds[roundIndex],
           roundMatches,
           getRoundX(roundIndex),
+          metrics,
         ),
       ];
     });
   const contentHeight =
     Math.max(
-      ...heightMatches.map((match) => match.y + MATCH_HEIGHT + TOP_PADDING),
+      ...heightMatches.map(
+        (match) => match.y + metrics.matchHeight + metrics.topPadding,
+      ),
     ) || 0;
 
   return {
@@ -345,7 +439,9 @@ function calculateSlidingLayout(
     roundTitles,
     connectionSegments,
     contentHeight,
-    contentWidth,
+    contentWidth: metrics.contentWidth,
+    matchWidth: metrics.matchWidth,
+    matchHeight: metrics.matchHeight,
   };
 }
 
@@ -353,13 +449,33 @@ type PlayoffBracketProps = {
   rounds: PlayoffRound[];
   activeRoundIndex: number;
   onActiveRoundIndexChange: (activeRoundIndex: number) => void;
+  matchHeight?: number;
+  columnGap?: number;
+  baseGap?: number;
+  sidePadding?: number;
+  topPadding?: number;
+  swipeThreshold?: number;
+  lineWidth?: number;
+  offscreenPairCenterGap?: number;
+  nextRoundPeekWidth?: number;
 };
 
 export function PlayoffBracket({
   rounds,
   activeRoundIndex,
   onActiveRoundIndexChange,
+  matchHeight = DEFAULT_OPTIONS.matchHeight,
+  columnGap = DEFAULT_OPTIONS.columnGap,
+  baseGap = DEFAULT_OPTIONS.baseGap,
+  sidePadding = DEFAULT_OPTIONS.sidePadding,
+  topPadding = DEFAULT_OPTIONS.topPadding,
+  swipeThreshold = DEFAULT_OPTIONS.swipeThreshold,
+  lineWidth = DEFAULT_OPTIONS.lineWidth,
+  offscreenPairCenterGap = DEFAULT_OPTIONS.offscreenPairCenterGap,
+  nextRoundPeekWidth = DEFAULT_OPTIONS.nextRoundPeekWidth,
 }: PlayoffBracketProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
   const dragStartX = useRef<number | null>(null);
   const maxActiveRoundIndex = Math.max(0, rounds.length - 2);
   const safeActiveRoundIndex = Math.min(
@@ -367,9 +483,57 @@ export function PlayoffBracket({
     maxActiveRoundIndex,
   );
 
+  const options = useMemo(
+    () => ({
+      matchHeight,
+      columnGap,
+      baseGap,
+      sidePadding,
+      topPadding,
+      swipeThreshold,
+      lineWidth,
+      offscreenPairCenterGap,
+      nextRoundPeekWidth,
+    }),
+    [
+      matchHeight,
+      columnGap,
+      baseGap,
+      sidePadding,
+      topPadding,
+      swipeThreshold,
+      lineWidth,
+      offscreenPairCenterGap,
+      nextRoundPeekWidth,
+    ],
+  );
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+
+    if (!container) return;
+
+    const updateWidth = () => {
+      setContainerWidth(container.getBoundingClientRect().width);
+    };
+    const observer = new ResizeObserver(updateWidth);
+
+    updateWidth();
+    observer.observe(container);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  const metrics = useMemo(
+    () => resolveMetrics(options, containerWidth),
+    [containerWidth, options],
+  );
+
   const layout = useMemo(
-    () => calculateSlidingLayout(rounds, safeActiveRoundIndex),
-    [rounds, safeActiveRoundIndex],
+    () => calculateSlidingLayout(rounds, safeActiveRoundIndex, metrics),
+    [rounds, safeActiveRoundIndex, metrics],
   );
 
   const canGoPrev = safeActiveRoundIndex > 0;
@@ -395,12 +559,12 @@ export function PlayoffBracket({
     const deltaX = event.clientX - dragStartX.current;
     dragStartX.current = null;
 
-    if (deltaX < -SWIPE_THRESHOLD && canGoNext) {
+    if (deltaX < -metrics.swipeThreshold && canGoNext) {
       goNext();
       return;
     }
 
-    if (deltaX > SWIPE_THRESHOLD && canGoPrev) {
+    if (deltaX > metrics.swipeThreshold && canGoPrev) {
       goPrev();
     }
   };
@@ -410,7 +574,7 @@ export function PlayoffBracket({
   }
 
   return (
-    <>
+    <div ref={containerRef} className="w-full">
       <div
         className="relative mb-2 h-4 max-w-full overflow-hidden text-xs font-medium uppercase tracking-wide text-neutral-500"
         style={{ width: layout.contentWidth }}
@@ -420,7 +584,7 @@ export function PlayoffBracket({
             key={roundTitle.id}
             className="absolute top-0 transition-transform duration-300 ease-in-out"
             style={{
-              width: MATCH_WIDTH,
+              width: layout.matchWidth,
               transform: `translate3d(${roundTitle.x}px, 0, 0)`,
             }}
           >
@@ -455,8 +619,8 @@ export function PlayoffBracket({
             key={match.id}
             className="absolute z-10 rounded-xl border border-neutral-200 bg-white p-3 shadow-sm transition-transform duration-300 ease-in-out"
             style={{
-              width: MATCH_WIDTH,
-              height: MATCH_HEIGHT,
+              width: layout.matchWidth,
+              height: layout.matchHeight,
               transform: `translate3d(${match.x}px, ${match.y}px, 0)`,
             }}
           >
@@ -468,6 +632,6 @@ export function PlayoffBracket({
           </div>
         ))}
       </div>
-    </>
+    </div>
   );
 }
