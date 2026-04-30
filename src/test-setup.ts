@@ -1,7 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 
-global.ResizeObserver = class ResizeObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
+Object.assign(globalThis, {
+  ResizeObserver: class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+})
